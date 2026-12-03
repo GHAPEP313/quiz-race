@@ -18,14 +18,15 @@ function wsSend(ws,obj){if(ws.dead)return;const d=Buffer.from(JSON.stringify(obj
 function wsCtl(ws,op){try{ws.socket.write(Buffer.from([0x80|op,0]))}catch(e){}}
 function onUpgrade(req,socket){const key=req.headers['sec-websocket-key'];if(!key||String(key).length>40){socket.destroy();return}
  const ip=(process.env.TRUST_PROXY?String(req.headers['x-forwarded-for']||'').split(',')[0].trim():'')||req.socket.remoteAddress||'';
- if((ipc.get(ip)||0)>=12){socket.destroy();return}ipc.set(ip,(ipc.get(ip)||0)+1);socket.on('close',()=>{const n=(ipc.get(ip)||1)-1;n?ipc.set(ip,n):ipc.delete(ip)});
+ {const bu=bans.get(ip);if(bu&&bu>Date.now()){socket.destroy();return}if(bu)bans.delete(ip)}if((ipc.get(ip)||0)>=12){socket.destroy();return}ipc.set(ip,(ipc.get(ip)||0)+1);socket.on('close',()=>{const n=(ipc.get(ip)||1)-1;n?ipc.set(ip,n):ipc.delete(ip)});
  socket.setTimeout(120000,()=>socket.destroy());
  const acc=crypto.createHash('sha1').update(key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+acc+'\r\n\r\n');
- socket.setNoDelay(true);const ws={socket,dead:false,tok:null,alive:true};let buf=Buffer.alloc(0),frag=null;
+ socket.setNoDelay(true);const ws={socket,ip,dead:false,tok:null,alive:true};let buf=Buffer.alloc(0),frag=null;
  socket.on('data',c=>{buf=Buffer.concat([buf,c]);if(buf.length>8192){socket.destroy();return}
   for(;;){if(buf.length<2)return;const op=buf[0]&15,fin=buf[0]&128,m=buf[1]&128;let l=buf[1]&127,o=2;
    if(l===126){if(buf.length<4)return;l=buf.readUInt16BE(2);o=4}else if(l===127){if(buf.length<10)return;l=Number(buf.readBigUInt64BE(2));o=10}
+   if(!(l<=4096)){socket.destroy();return}
    const need=o+(m?4:0)+l;if(buf.length<need)return;let p=buf.slice(o+(m?4:0),need);
    if(m){const k=buf.slice(o,o+4);p=Buffer.from(p);for(let i=0;i<p.length;i++)p[i]^=k[i&3]}
    buf=buf.slice(need);
@@ -33,8 +34,8 @@ function onUpgrade(req,socket){const key=req.headers['sec-websocket-key'];if(!ke
    if(op===1||op===0){frag=op===1?[p]:(frag||[]).concat([p]);if(frag.reduce((a,b)=>a+b.length,0)>2048){socket.destroy();return}if(fin){const t=Buffer.concat(frag).toString();frag=null;let j;try{j=JSON.parse(t)}catch(e){continue}try{onMsg(ws,j)}catch(e){console.error(e)}}}}});
  const close=()=>{if(ws.dead)return;ws.dead=true;onClose(ws)};socket.on('close',close);socket.on('error',close);}
 
-function rate(ws){const t=now();ws.tb=Math.min(30,(ws.tb==null?30:ws.tb)+(t-(ws.tl||t))/1000*15);ws.tl=t;if(ws.tb<1){ws.strikes=(ws.strikes||0)+1;if(ws.strikes>200)ws.socket.destroy();return false}ws.tb--;return true}
-const ipc=new Map();
+function rate(ws){const t=now();ws.tb=Math.min(30,(ws.tb==null?30:ws.tb)+(t-(ws.tl||t))/1000*15);ws.tl=t;if(ws.tb<1){ws.strikes=(ws.strikes||0)+1;if(ws.strikes>40){bans.set(ws.ip,Date.now()+600000);ws.socket.destroy()}return false}ws.tb--;return true}
+const ipc=new Map(),bans=new Map();setInterval(()=>{const t=Date.now();for(const[k,v]of bans)if(v<t)bans.delete(k)},60000).unref();
 // ---------- ملف اللاعب ----------
 function prof(tok,name){let p=db.players[tok];if(!p){p=db.players[tok]={name:name||'لاعب',games:0,wins:0,podiums:0,correct:0,wrong:0,best:0,hist:[],coins:0,cars:[0,1],paints:[],paint:{}};dirty=true}
  if(!p.cars){p.coins=p.coins||0;p.cars=[0,1];p.paints=[];p.paint={};dirty=true}
