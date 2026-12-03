@@ -1,0 +1,1 @@
+window.QUIZ_DEFAULT_SERVER='';
